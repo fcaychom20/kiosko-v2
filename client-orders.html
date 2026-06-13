@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, viewport-fit=cover">
+    <meta name="theme-color" content="#4F46E5">
+    <meta name="description" content="Consulta tus pedidos realizados en Kiosco - Tu tienda de confianza">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Mis Pedidos">
+    <title>Mis Pedidos - Kiosco</title>
+
+    <!-- PWA Manifest -->
+    <link rel="manifest" href="manifest.json">
+    <link rel="apple-touch-icon" href="assets/icons/icon-192x192.png">
+
+    <!-- CSS -->
+    <link rel="stylesheet" href="css/client-orders.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <!-- Service Worker Registration -->
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('/service-worker.js')
+                    .then(reg => console.log('✅ Service Worker registrado:', reg.scope))
+                    .catch(err => console.log('❌ Error registrando Service Worker:', err));
+            });
+        }
+    </script>
+</head>
+<body>
+    <!-- Slideshow de fondo con mejora de errores -->
+    <div class="bg-slideshow" aria-hidden="true">
+        <div class="bg-slide active" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);"></div>
+        <div class="bg-slide" style="background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);"></div>
+        <div class="bg-slide" style="background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);"></div>
+        <div class="bg-overlay"></div>
+        <!-- Imagen de respaldo en caso de error -->
+        <div class="bg-fallback" style="display: none;"></div>
+    </div>
+
+    <!-- Navbar -->
+    <nav class="navbar" aria-label="Navegación principal">
+        <div class="nav-brand">
+            <div class="logo-icon" aria-hidden="true">🛒</div>
+            <div class="brand-text">
+                <h1>Kiosco</h1>
+                <p>Mis Pedidos</p>
+            </div>
+        </div>
+        <div class="nav-actions">
+            <div class="theme-toggle" id="themeToggle" role="button" tabindex="0" aria-label="Cambiar tema oscuro/claro">
+                <span class="theme-icon light" aria-hidden="true">☀️</span>
+                <div class="toggle-switch"></div>
+                <span class="theme-icon dark" aria-hidden="true">🌙</span>
+            </div>
+            <a href="index.html" class="btn-store" aria-label="Ir a la tienda">
+                <span aria-hidden="true">🏪</span> Tienda
+            </a>
+        </div>
+    </nav>
+
+    <!-- Contenido principal -->
+    <main class="container">
+        <!-- Login Card -->
+        <section id="loginCard" class="glass-card" aria-label="Formulario de acceso a pedidos">
+            <div class="profile-image-container">
+                <img src="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2750%27 fill=%27%23667eea%27/%3E%3Ctext x=%2750%27 y=%2765%27 text-anchor=%27middle%27 fill=%27white%27 font-size=%2740%27%3E🛒%3C/text%3E%3C/svg%3E" alt="Avatar de perfil" class="profile-image">
+            </div>
+            
+            <div class="carousel-indicators" aria-label="Indicadores de imágenes">
+                <span class="indicator active" data-index="0" role="button" tabindex="0" aria-label="Imagen 1"></span>
+                <span class="indicator" data-index="1" role="button" tabindex="0" aria-label="Imagen 2"></span>
+                <span class="indicator" data-index="2" role="button" tabindex="0" aria-label="Imagen 3"></span>
+            </div>
+
+            <div class="feature-icon" aria-hidden="true">📋</div>
+            <h2 class="card-title">Mis Pedidos</h2>
+            <p class="card-subtitle">Ingresa tu número de teléfono para ver tus pedidos</p>
+
+            <div class="input-container">
+                <span class="input-icon" aria-hidden="true">📞</span>
+                <input type="tel" id="phoneInput" placeholder="Número de teléfono" aria-label="Número de teléfono" autocomplete="tel">
+            </div>
+
+            <div class="input-container">
+                <span class="input-icon" aria-hidden="true">🔑</span>
+                <input type="text" id="codeInput" placeholder="Código de pedido (ej: KSC-123456789)" aria-label="Código de pedido" autocomplete="off" style="text-transform:uppercase;letter-spacing:1px;">
+            </div>
+
+            <p style="font-size:0.72rem;margin:-0.5rem 0 0.8rem;opacity:0.65;text-align:center;">
+                El código aparece al confirmar tu pedido
+            </p>
+
+            <button id="viewOrdersBtn" class="premium-btn" aria-label="Ver mis pedidos">
+                <span>Ver mis pedidos</span>
+                <span aria-hidden="true">→</span>
+            </button>
+            
+            <!-- Mensaje de ayuda -->
+            <p class="help-text" style="font-size: 0.7rem; margin-top: 1rem; opacity: 0.7;">
+                Desarrollador: Jhonn Pether
+            </p>
+        </section>
+
+        <!-- Orders Result Section -->
+        <section id="ordersResult" class="orders-result" style="display: none;" aria-label="Resultados de pedidos">
+            <!-- Stats Row -->
+            <div class="stats-row">
+                <div class="stat-card-mini">
+                    <div class="stat-number" id="totalOrders">0</div>
+                    <div class="stat-label">Total Pedidos</div>
+                </div>
+                <div class="stat-card-mini">
+                    <div class="stat-number" id="totalSpent">S/ 0</div>
+                    <div class="stat-label">Total Gastado</div>
+                </div>
+                <div class="stat-card-mini">
+                    <div class="stat-number" id="activeOrders">0</div>
+                    <div class="stat-label">Pedidos Activos</div>
+                </div>
+            </div>
+            
+            <!-- Orders List with skeleton loading -->
+            <div id="ordersList" class="orders-list">
+                <!-- Skeletons will be shown while loading -->
+                <div class="skeleton-order-card"></div>
+                <div class="skeleton-order-card"></div>
+                <div class="skeleton-order-card"></div>
+            </div>
+            
+            <!-- Empty state message -->
+            <div id="emptyOrders" class="empty-orders" style="display: none;">
+                <div class="empty-icon" aria-hidden="true">📭</div>
+                <h3>No hay pedidos aún</h3>
+                <p>¡Realiza tu primera compra en la tienda!</p>
+                <a href="index.html" class="empty-store-link">🛒 Ir a la tienda</a>
+            </div>
+            
+            <!-- Error state message -->
+            <div id="errorOrders" class="error-orders" style="display: none;">
+                <div class="error-icon" aria-hidden="true">⚠️</div>
+                <h3>Error al cargar pedidos</h3>
+                <p>No se pudieron cargar tus pedidos. Por favor, intenta nuevamente.</p>
+                <button id="retryBtn" class="retry-btn">🔄 Reintentar</button>
+            </div>
+            
+            <button id="logoutBtn" class="logout-btn" aria-label="Cambiar número de teléfono">
+                <span aria-hidden="true">←</span> Cambiar número
+            </button>
+        </section>
+    </main>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast" role="status" aria-live="polite" aria-label="Notificación"></div>
+
+    <!-- Scripts -->
+    <script type="module" src="js/client-orders.js"></script>
+    
+    <!-- Script de mejora para slideshow con manejo de errores -->
+    <script>
+        // Mejorar slideshow con manejo de errores de imágenes
+        (function() {
+            const slides = document.querySelectorAll('.bg-slide');
+            if (slides.length === 0) return;
+            
+            let currentSlide = 0;
+            
+            function changeSlide() {
+                slides.forEach((slide, index) => {
+                    slide.classList.remove('active');
+                    if (index === currentSlide) {
+                        slide.classList.add('active');
+                    }
+                });
+                currentSlide = (currentSlide + 1) % slides.length;
+            }
+            
+            // Cambiar slide cada 5 segundos
+            let interval = setInterval(changeSlide, 5000);
+            
+            // Manejar errores de carga de imágenes de fondo
+            slides.forEach(slide => {
+                const imgUrl = slide.style.backgroundImage.slice(5, -2);
+                const img = new Image();
+                img.onload = () => {};
+                img.onerror = () => {
+                    // Si la imagen no carga, usar color de respaldo
+                    slide.style.backgroundColor = '#667eea';
+                    slide.style.backgroundImage = 'none';
+                };
+                img.src = imgUrl;
+            });
+            
+            // Limpiar intervalo cuando la página se descarga
+            window.addEventListener('beforeunload', () => {
+                if (interval) clearInterval(interval);
+            });
+        })();
+    </script>
+</body>
+</html>

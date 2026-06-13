@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, viewport-fit=cover">
+    <meta name="theme-color" content="#4F46E5">
+    <meta name="description" content="Panel de administración de Kiosco - Gestión de productos, pedidos y clientes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Admin Kiosco">
+    <title>Panel Administrador - Kiosco</title>
+
+    <!-- PWA Manifest -->
+    <link rel="manifest" href="manifest.json">
+    <link rel="apple-touch-icon" href="assets/icons/icon-192x192.png">
+
+    <!-- CSS -->
+    <link rel="stylesheet" href="css/admin.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    
+    <!-- Librerías externas -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <!-- Service Worker Registration -->
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('/service-worker.js')
+                    .then(reg => console.log('✅ Service Worker registrado:', reg.scope))
+                    .catch(err => console.log('❌ Error registrando Service Worker:', err));
+            });
+        }
+    </script>
+</head>
+<body>
+    <!-- Header -->
+    <header class="admin-header">
+        <div class="logo-area">
+            <div class="logo-icon">🛒</div>
+            <div class="logo-text">
+                <h1 id="storeNameDisplay">Kiosco</h1>
+                <p>Panel de Administración</p>
+            </div>
+        </div>
+        <div class="header-actions">
+            <div class="theme-toggle" id="themeToggle" role="button" tabindex="0" aria-label="Cambiar tema oscuro/claro">
+                <span class="theme-icon light" aria-hidden="true">☀️</span>
+                <div class="toggle-switch"></div>
+                <span class="theme-icon dark" aria-hidden="true">🌙</span>
+            </div>
+            <button id="fullscreenBtn" class="header-btn" title="Pantalla completa" aria-label="Pantalla completa">⛶</button>
+            <button id="exportDataBtn" class="header-btn" title="Exportar datos" aria-label="Exportar datos">📥</button>
+            <a href="index.html" class="header-btn" title="Ir a la tienda" aria-label="Ir a la tienda">🏪</a>
+            <button id="logoutBtn" class="header-btn logout" title="Cerrar sesión" aria-label="Cerrar sesión">🚪</button>
+        </div>
+    </header>
+
+    <!-- Breadcrumbs -->
+    <nav class="breadcrumbs" aria-label="Navegación de sección">
+        <span class="breadcrumb-item active" data-section="dashboard">📊 Dashboard</span>
+    </nav>
+
+    <!-- Stats Cards -->
+    <div class="stats-grid">
+        <div class="stat-card">
+            <div class="stat-icon" aria-hidden="true">📦</div>
+            <div class="stat-info">
+                <h3 id="totalProducts">0</h3>
+                <p>Total Productos</p>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon" aria-hidden="true">📋</div>
+            <div class="stat-info">
+                <h3 id="totalOrders">0</h3>
+                <p>Total Pedidos</p>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon" aria-hidden="true">💰</div>
+            <div class="stat-info">
+                <h3 id="totalRevenue">S/ 0</h3>
+                <p>Ingresos Totales</p>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon" aria-hidden="true">👥</div>
+            <div class="stat-info">
+                <h3 id="totalCustomers">0</h3>
+                <p>Total Clientes</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Horizontal Menu -->
+    <nav class="admin-menu" aria-label="Menú de administración">
+        <button class="menu-item active" data-section="dashboard">📊 Dashboard</button>
+        <button class="menu-item" data-section="products">📦 Productos</button>
+        <button class="menu-item" data-section="categories">📂 Categorías</button>
+        <button class="menu-item" data-section="orders" style="position:relative;">📋 Pedidos<span id="pendingOrdersBadge" style="display:none;position:absolute;top:-6px;right:-6px;background:#e74c3c;color:#fff;border-radius:50%;width:20px;height:20px;font-size:0.7rem;font-weight:700;align-items:center;justify-content:center;"></span></button>
+        <button class="menu-item" data-section="customers">👥 Clientes</button>
+        <button class="menu-item" data-section="reports">📈 Reportes</button>
+        <button class="menu-item" data-section="audit">🔍 Auditoría</button>
+        <button class="menu-item" data-section="settings">⚙️ Configuración</button>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="admin-main">
+        <!-- DASHBOARD SECTION -->
+        <div id="dashboardSection" class="admin-section active" aria-label="Panel de control">
+            <div class="dashboard-charts">
+                <div class="chart-card">
+                    <h3>📈 Ventas Últimos 7 Días</h3>
+                    <canvas id="weeklySalesChart"></canvas>
+                </div>
+                <div class="chart-card">
+                    <h3>🏆 Productos Más Vendidos</h3>
+                    <canvas id="topProductsChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- PRODUCTS SECTION -->
+        <div id="productsSection" class="admin-section" aria-label="Gestión de productos">
+            <div class="section-header">
+                <h2>📦 Gestión de Productos</h2>
+                <div class="header-buttons">
+                    <button id="exportProductsBtn" class="btn-secondary" aria-label="Exportar productos">📥 Exportar</button>
+                    <button id="addProductBtn" class="btn-primary" aria-label="Agregar nuevo producto">➕ Nuevo Producto</button>
+                </div>
+            </div>
+            <div class="filters-bar">
+                <div class="search-wrapper">
+                    <span aria-hidden="true">🔍</span>
+                    <input type="text" id="searchProduct" placeholder="Buscar productos..." aria-label="Buscar productos">
+                </div>
+                <select id="filterCategory" class="filter-select" aria-label="Filtrar por categoría">
+                    <option value="all">Todas las categorías</option>
+                </select>
+            </div>
+            <div class="table-container">
+                <table class="data-table" aria-label="Lista de productos">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Imagen</th>
+                            <th>Nombre</th>
+                            <th>Precio</th>
+                            <th>Stock</th>
+                            <th>Categoría</th>
+                            <th>Ventas</th>
+                            <th>Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody id="productsTableBody">
+                        <!-- Skeletons will be shown while loading -->
+                        <tr class="skeleton-row"><td colspan="8"><div class="skeleton-text"></div></tr>
+                        <tr class="skeleton-row"><td colspan="8"><div class="skeleton-text"></div></tr>
+                        <tr class="skeleton-row"><td colspan="8"><div class="skeleton-text"></div></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- CATEGORIES SECTION -->
+        <div id="categoriesSection" class="admin-section" aria-label="Gestión de categorías">
+            <div class="section-header">
+                <h2>📂 Gestión de Categorías</h2>
+                <button id="addCategoryBtn" class="btn-primary" aria-label="Agregar nueva categoría">➕ Nueva Categoría</button>
+            </div>
+            <div class="categories-grid" id="categoriesList">
+                <div class="skeleton-category"></div>
+                <div class="skeleton-category"></div>
+                <div class="skeleton-category"></div>
+            </div>
+        </div>
+
+        <!-- ORDERS SECTION -->
+        <div id="ordersSection" class="admin-section" aria-label="Gestión de pedidos">
+            <div class="section-header">
+                <h2>📋 Gestión de Pedidos</h2>
+                <div class="header-buttons">
+                    <button id="exportOrdersBtn" class="btn-secondary" aria-label="Exportar pedidos">📥 Exportar</button>
+                    <select id="orderStatusFilter" class="filter-select" aria-label="Filtrar por estado">
+                        <option value="all">Todos los estados</option>
+                        <option value="pending">⏳ Pendiente</option>
+                        <option value="confirmed">✅ Confirmado</option>
+                        <option value="preparing">🍳 Preparando</option>
+                        <option value="delivered">🚚 Entregado</option>
+                        <option value="cancelled">❌ Cancelado</option>
+                    </select>
+                </div>
+            </div>
+            <div class="orders-list" id="ordersList">
+                <div class="skeleton-order-card"></div>
+                <div class="skeleton-order-card"></div>
+                <div class="skeleton-order-card"></div>
+            </div>
+        </div>
+
+        <!-- CUSTOMERS SECTION -->
+        <div id="customersSection" class="admin-section" aria-label="Gestión de clientes">
+            <div class="section-header">
+                <h2>👥 Gestión de Clientes</h2>
+                <div class="header-buttons">
+                    <button id="exportCustomersBtn" class="btn-secondary" aria-label="Exportar clientes">📥 Exportar</button>
+                    <div class="search-wrapper">
+                        <span aria-hidden="true">🔍</span>
+                        <input type="text" id="searchCustomer" placeholder="Buscar cliente..." aria-label="Buscar cliente">
+                    </div>
+                </div>
+            </div>
+            <div class="customers-list" id="customersList">
+                <div class="skeleton-customer-card"></div>
+                <div class="skeleton-customer-card"></div>
+                <div class="skeleton-customer-card"></div>
+            </div>
+        </div>
+
+        <!-- REPORTS SECTION -->
+        <div id="reportsSection" class="admin-section" aria-label="Reportes">
+            <div class="section-header">
+                <h2>📈 Reportes</h2>
+                <div class="report-filters">
+                    <select id="reportType" class="filter-select" aria-label="Tipo de reporte">
+                        <option value="daily">Ventas Diarias (7 días)</option>
+                        <option value="monthly">Ventas Mensuales</option>
+                        <option value="top">Productos Más Vendidos</option>
+                    </select>
+                    <button id="generateReportBtn" class="btn-primary" aria-label="Generar reporte">Generar Reporte</button>
+                </div>
+            </div>
+            <div id="reportContent" class="report-content">
+                <div class="skeleton-report"></div>
+            </div>
+        </div>
+
+        <!-- AUDIT SECTION -->
+        <div id="auditSection" class="admin-section" aria-label="Registro de auditoría">
+            <div class="section-header">
+                <h2>🔍 Registro de Auditoría</h2>
+                <button id="clearAuditBtn" class="btn-secondary" aria-label="Limpiar registro">Limpiar Registro</button>
+            </div>
+            <div class="audit-list" id="auditList">
+                <div class="skeleton-audit-item"></div>
+                <div class="skeleton-audit-item"></div>
+                <div class="skeleton-audit-item"></div>
+            </div>
+        </div>
+
+        <!-- SETTINGS SECTION -->
+        <div id="settingsSection" class="admin-section" aria-label="Configuración">
+            <div class="section-header">
+                <h2>⚙️ Configuración</h2>
+            </div>
+            <div class="settings-form">
+                <div class="form-group">
+                    <label>Nombre de la tienda</label>
+                    <input type="text" id="storeName" placeholder="Kiosco" aria-label="Nombre de la tienda">
+                </div>
+                <div class="form-group">
+                    <label>WhatsApp (sin + ni espacios)</label>
+                    <input type="tel" id="whatsappNumber" placeholder="51914491874" aria-label="Número de WhatsApp">
+                    <small>Ejemplo: 51914491874</small>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Moneda</label>
+                        <select id="currency" class="filter-select" aria-label="Moneda">
+                            <option value="S/">Soles (S/)</option>
+                            <option value="$">Dólares ($)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Impuesto (%)</label>
+                        <input type="number" id="taxRate" step="0.01" value="18" aria-label="Tasa de impuesto">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Costo de envío</label>
+                        <input type="number" id="shippingCost" step="0.01" value="3.50" aria-label="Costo de envío">
+                    </div>
+                    <div class="form-group">
+                        <label>Envío gratis desde</label>
+                        <input type="number" id="freeShippingMin" step="0.01" value="20" aria-label="Monto mínimo para envío gratis">
+                    </div>
+                </div>
+                <div class="form-buttons">
+                    <button id="saveSettingsBtn" class="btn-primary" aria-label="Guardar configuración">Guardar Configuración</button>
+                    <button id="resetSettingsBtn" class="btn-secondary" aria-label="Restablecer configuración">Restablecer</button>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- PRODUCT MODAL -->
+    <div id="productModal" class="modal" role="dialog" aria-modal="true" aria-label="Formulario de producto" hidden>
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="modalTitle">Agregar Producto</h3>
+                <span class="close-modal close-product" aria-label="Cerrar">&times;</span>
+            </div>
+            <form id="productForm">
+                <input type="hidden" id="productId">
+                <div class="form-group">
+                    <label>Nombre del producto *</label>
+                    <input type="text" id="productName" required aria-label="Nombre del producto">
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Precio *</label>
+                        <input type="number" id="productPrice" step="0.01" required aria-label="Precio">
+                    </div>
+                    <div class="form-group">
+                        <label>Stock *</label>
+                        <input type="number" id="productStock" required aria-label="Stock">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Categoría *</label>
+                    <select id="productCategory" required aria-label="Categoría"></select>
+                </div>
+                <div class="form-group">
+                    <label>Imagen del producto (opcional)</label>
+                    <div id="imageUploadArea" style="border:2px dashed #c4b5fd;border-radius:12px;padding:1rem;text-align:center;cursor:pointer;transition:border-color .2s,background .2s;background:#faf5ff;" onclick="document.getElementById('productImageFile').click()">
+                        <img id="imagePreview" src="" alt="Preview" style="display:none;max-height:120px;max-width:100%;border-radius:8px;margin-bottom:0.5rem;object-fit:contain;">
+                        <div id="imageUploadPlaceholder">
+                            <div style="font-size:2rem;">🖼️</div>
+                            <div style="font-size:0.82rem;color:#7c3aed;font-weight:500;margin-top:0.25rem;">Toca para subir imagen</div>
+                            <div style="font-size:0.72rem;color:#9ca3af;margin-top:0.15rem;">JPG, PNG, WebP — máx 2 MB</div>
+                        </div>
+                        <input type="file" id="productImageFile" accept="image/*" style="display:none;" aria-label="Subir imagen del producto">
+                    </div>
+                    <input type="hidden" id="productImage">
+                </div>
+                <div class="form-buttons">
+                    <button type="submit" class="btn-primary">Guardar</button>
+                    <button type="button" class="btn-secondary close-product">Cancelar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- CATEGORY MODAL -->
+    <div id="categoryModal" class="modal" role="dialog" aria-modal="true" aria-label="Formulario de categoría" hidden>
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Agregar Categoría</h3>
+                <span class="close-modal close-category" aria-label="Cerrar">&times;</span>
+            </div>
+            <form id="categoryForm">
+                <div class="form-group">
+                    <label>Nombre de la categoría *</label>
+                    <input type="text" id="categoryName" required aria-label="Nombre de la categoría">
+                </div>
+                <div class="form-buttons">
+                    <button type="submit" class="btn-primary">Guardar</button>
+                    <button type="button" class="btn-secondary close-category">Cancelar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ORDER MODAL -->
+    <div id="orderModal" class="modal" role="dialog" aria-modal="true" aria-label="Detalles del pedido" hidden>
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Detalles del Pedido</h3>
+                <span class="close-modal close-order" aria-label="Cerrar">&times;</span>
+            </div>
+            <div id="orderDetails" class="order-details"></div>
+            <div class="form-group">
+                <label>Estado del pedido</label>
+                <select id="orderStatus" class="filter-select" aria-label="Estado del pedido">
+                    <option value="pending">⏳ Pendiente</option>
+                    <option value="confirmed">✅ Confirmado</option>
+                    <option value="preparing">🍳 Preparando</option>
+                    <option value="delivered">🚚 Entregado</option>
+                    <option value="cancelled">❌ Cancelado</option>
+                </select>
+            </div>
+            <div class="form-buttons">
+                <button id="updateOrderBtn" class="btn-primary">Actualizar</button>
+                <button class="btn-secondary close-order">Cancelar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- CUSTOMER MODAL -->
+    <div id="customerModal" class="modal" role="dialog" aria-modal="true" aria-label="Historial del cliente" hidden>
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Historial de Compras</h3>
+                <span class="close-modal close-customer" aria-label="Cerrar">&times;</span>
+            </div>
+            <div id="customerHistory" class="customer-history"></div>
+        </div>
+    </div>
+
+    <!-- CONFIRMATION MODAL (para acciones peligrosas) -->
+    <div id="confirmModal" class="modal" role="dialog" aria-modal="true" aria-label="Confirmar acción" hidden>
+        <div class="modal-content confirm-modal">
+            <div class="modal-header">
+                <h3 id="confirmTitle">Confirmar</h3>
+                <span class="close-modal close-confirm" aria-label="Cerrar">&times;</span>
+            </div>
+            <p id="confirmMessage">¿Estás seguro de realizar esta acción?</p>
+            <div class="form-buttons">
+                <button id="confirmOkBtn" class="btn-primary">Aceptar</button>
+                <button class="btn-secondary close-confirm">Cancelar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toastNotification" class="toast" role="status" aria-live="polite" aria-label="Notificación"></div>
+
+    <!-- Script de validación de sesión -->
+    <script>
+        (function() {
+            // Verificar si el admin está logueado
+            const isAdminLogged = sessionStorage.getItem('adminLogged');
+            const adminPhone = sessionStorage.getItem('adminPhone');
+            const loginTime = sessionStorage.getItem('adminLoginTime');
+            
+            // Si no está logueado o la sesión expiró (8 horas)
+            if (!isAdminLogged || isAdminLogged !== 'true') {
+                console.log('⚠️ Sesión no encontrada, redirigiendo a login');
+                window.location.href = 'login-admin.html';
+                return;
+            }
+            
+            // Verificar si la sesión expiró (8 horas = 28800000 ms)
+            if (loginTime && (Date.now() - parseInt(loginTime)) > 28800000) {
+                console.log('⚠️ Sesión expirada, redirigiendo a login');
+                sessionStorage.removeItem('adminLogged');
+                sessionStorage.removeItem('adminPhone');
+                sessionStorage.removeItem('adminLoginTime');
+                window.location.href = 'login-admin.html';
+                return;
+            }
+            
+            console.log('✅ Sesión de administrador válida');
+        })();
+    </script>
+
+    <script type="module" src="js/admin.js"></script>
+</body>
+</html>
