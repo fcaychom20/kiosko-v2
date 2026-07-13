@@ -62,6 +62,60 @@ function saveCart() {
     localStorage.setItem('kiosco_cart', JSON.stringify(cart));
 }
 
+// ========== DESCUENTOS ==========
+let appliedDiscount = null; // { code, percent } o null
+
+const DISCOUNT_CODES = {
+    'KIOSCO10': { percent: 10, minItems: 3 }
+};
+
+function computeTotals() {
+    const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+    const totalQty = cart.reduce((sum, item) => sum + item.quantity, 0);
+
+    let discountAmount = 0;
+    if (appliedDiscount && totalQty >= appliedDiscount.minItems) {
+        discountAmount = subtotal * (appliedDiscount.percent / 100);
+    }
+
+    const afterDiscount = subtotal - discountAmount;
+    const delivery = afterDiscount >= db.settings.freeShippingMin ? 0 : db.settings.shippingCost;
+    const total = afterDiscount + delivery;
+
+    return { subtotal, discountAmount, delivery, total, totalQty };
+}
+
+document.getElementById('applyDiscountBtn')?.addEventListener('click', () => {
+    const input = document.getElementById('discountCodeInput');
+    const feedback = document.getElementById('discountFeedback');
+    const code = input?.value.trim().toUpperCase() || '';
+
+    if (!code) { if (feedback) { feedback.textContent = '⚠️ Ingresa un código'; feedback.style.color = '#e74c3c'; } return; }
+
+    const promo = DISCOUNT_CODES[code];
+    if (!promo) {
+        appliedDiscount = null;
+        if (feedback) { feedback.textContent = '❌ Código inválido'; feedback.style.color = '#e74c3c'; }
+        renderCart();
+        return;
+    }
+
+    const totalQty = cart.reduce((sum, item) => sum + item.quantity, 0);
+    if (totalQty < promo.minItems) {
+        appliedDiscount = null;
+        if (feedback) {
+            feedback.textContent = `⚠️ Necesitas al menos ${promo.minItems} productos en el carrito para usar este código (tienes ${totalQty})`;
+            feedback.style.color = '#e67e22';
+        }
+        renderCart();
+        return;
+    }
+
+    appliedDiscount = { code, percent: promo.percent };
+    if (feedback) { feedback.textContent = `✅ ¡Código aplicado! ${promo.percent}% de descuento`; feedback.style.color = '#27ae60'; }
+    renderCart();
+});
+
 function updateCartBadge() {
     const total = cart.reduce((sum, item) => sum + item.quantity, 0);
     if (DOM.cartBadge) {
@@ -84,12 +138,12 @@ function renderCart() {
         if (cartDelivery) cartDelivery.textContent = 'S/ 0.00';
         if (cartTotal)    cartTotal.textContent    = 'S/ 0.00';
         if (cartItemCount) cartItemCount.textContent = '0';
+        const discountRow = document.getElementById('cartDiscountRow');
+        if (discountRow) discountRow.style.display = 'none';
         return;
     }
 
-    const subtotal   = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
-    const delivery   = subtotal >= db.settings.freeShippingMin ? 0 : db.settings.shippingCost;
-    const total      = subtotal + delivery;
+    const { subtotal, discountAmount, delivery, total } = computeTotals();
     const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
 
     if (cartItemCount) cartItemCount.textContent = totalItems;
@@ -97,7 +151,7 @@ function renderCart() {
     cartItemsList.innerHTML = cart.map(item => {
         const product = allProducts.find(p => p.id === item.id);
         const thumb = product?.image
-            ? `<img src="${product.image}" alt="${escapeHtml(item.name)}">`
+            ? `<img src="${product.image}" alt="${escapeHtml(item.name)}" onerror="this.replaceWith(Object.assign(document.createElement('span'),{textContent:'${item.name.charAt(0).toUpperCase()}'}))">`
             : `<span>${item.name.charAt(0).toUpperCase()}</span>`;
         return `
         <div class="cart-item" data-id="${item.id}">
@@ -128,6 +182,17 @@ function renderCart() {
     if (cartSubtotal) cartSubtotal.textContent = `S/ ${subtotal.toFixed(2)}`;
     if (cartDelivery) cartDelivery.textContent = delivery === 0 ? 'S/ 0.00 (Gratis 🎉)' : `S/ ${delivery.toFixed(2)}`;
     if (cartTotal)    cartTotal.textContent    = `S/ ${total.toFixed(2)}`;
+
+    const discountRow = document.getElementById('cartDiscountRow');
+    const discountEl  = document.getElementById('cartDiscount');
+    if (discountRow && discountEl) {
+        if (discountAmount > 0) {
+            discountEl.textContent = `− S/ ${discountAmount.toFixed(2)}`;
+            discountRow.style.display = 'flex';
+        } else {
+            discountRow.style.display = 'none';
+        }
+    }
 }
 
 function updateCartQuantity(id, delta) {
@@ -191,6 +256,7 @@ document.querySelectorAll('.close-modal, .close-cart, .close-payment').forEach(b
     btn.addEventListener('click', closeModals));
 window.addEventListener('click', (e) => {
     if (e.target === DOM.cartModal || e.target === DOM.paymentModal) closeModals();
+    if (e.target === document.getElementById('fakeCardModal')) cancelFakeCardModal();
 });
 
 // ========== FILTROS ==========
@@ -252,7 +318,7 @@ function renderProducts() {
     DOM.productsGrid.innerHTML = display.map(p => `
         <div class="product-card" data-id="${p.id}">
             <div class="product-image">
-                ${p.image ? `<img src="${p.image}" alt="${p.name}" loading="lazy">` : '<div class="product-placeholder">📦</div>'}
+                ${p.image ? `<img src="${p.image}" alt="${p.name}" loading="lazy" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Crect width=%27100%27 height=%27100%27 fill=%27%23f0f0f0%27/%3E%3Cpath d=%27M30 40l20-12 20 12v25a3 3 0 01-3 3H33a3 3 0 01-3-3z%27 fill=%27none%27 stroke=%27%23bbb%27 stroke-width=%274%27/%3E%3Cpath d=%27M30 40l20 12 20-12%27 fill=%27none%27 stroke=%27%23bbb%27 stroke-width=%274%27/%3E%3C/svg%3E'">` : '<div class="product-placeholder">📦</div>'}
                 ${p.stock < 5 && p.stock > 0 ? '<div class="product-badge">🔥 Últimos</div>' : ''}
                 ${p.stock === 0 ? '<div class="product-badge out-of-stock">❌ Sin stock</div>' : ''}
             </div>
@@ -330,10 +396,57 @@ document.getElementById('adminAccessBtn')?.addEventListener('click', (e) => {
 });
 
 // ========== CHECKOUT ==========
+let deliveryMap = null;
+let deliveryMarker = null;
+const LIMA_DEFAULT = [-12.0464, -77.0428];
+
+function initDeliveryMap() {
+    const mapEl = document.getElementById('deliveryMap');
+    if (!mapEl || typeof L === 'undefined') return;
+
+    if (!deliveryMap) {
+        deliveryMap = L.map('deliveryMap').setView(LIMA_DEFAULT, 14);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap',
+            maxZoom: 19
+        }).addTo(deliveryMap);
+        deliveryMarker = L.marker(LIMA_DEFAULT, { draggable: true }).addTo(deliveryMap);
+        deliveryMap.on('click', (e) => deliveryMarker.setLatLng(e.latlng));
+    }
+    // El mapa necesita recalcular su tamaño porque se inicializa dentro de un modal
+    // que estaba oculto (display:none) al momento de crearlo.
+    setTimeout(() => deliveryMap.invalidateSize(), 200);
+}
+
+document.getElementById('useMyLocationBtn')?.addEventListener('click', (btnEvent) => {
+    const btn = btnEvent.currentTarget;
+    if (!navigator.geolocation) { showToast('⚠️ Tu navegador no soporta geolocalización', true); return; }
+    btn.disabled = true;
+    btn.textContent = '📍 Buscando ubicación...';
+    navigator.geolocation.getCurrentPosition(
+        (pos) => {
+            const { latitude, longitude } = pos.coords;
+            if (deliveryMap && deliveryMarker) {
+                deliveryMap.setView([latitude, longitude], 16);
+                deliveryMarker.setLatLng([latitude, longitude]);
+            }
+            btn.disabled = false;
+            btn.textContent = '📍 Usar mi ubicación actual';
+        },
+        () => {
+            showToast('⚠️ No se pudo obtener tu ubicación. Puedes marcarla manualmente en el mapa.', true);
+            btn.disabled = false;
+            btn.textContent = '📍 Usar mi ubicación actual';
+        },
+        { timeout: 8000 }
+    );
+});
+
 document.getElementById('checkoutBtn')?.addEventListener('click', () => {
     if (cart.length === 0) { showToast('🛒 Agrega productos primero', true); return; }
     closeModals();
     if (DOM.paymentModal) { DOM.paymentModal.style.display = 'flex'; DOM.paymentModal.classList.add('active'); }
+    initDeliveryMap();
 });
 
 document.getElementById('paymentMethod')?.addEventListener('change', (e) => {
@@ -344,7 +457,8 @@ document.getElementById('paymentMethod')?.addEventListener('change', (e) => {
         yape:          `📱 Yape al número <strong>+${wa}</strong>`,
         plin:          `📱 Plin al número <strong>+${wa}</strong>`,
         transferencia: '🏦 Cuenta BCP: 123-456-789',
-        efectivo:      '💵 Paga al recibir tu pedido'
+        efectivo:      '💵 Paga al recibir tu pedido',
+        culqi:         '💳 Pagarás de forma segura con tu tarjeta al confirmar'
     };
     info.innerHTML = methods[e.target.value] || methods.yape;
 
@@ -486,9 +600,96 @@ document.getElementById('confirmPaymentBtn')?.addEventListener('click', async ()
         if (!confirmed) return;
     }
 
-    const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
-    const delivery = subtotal >= db.settings.freeShippingMin ? 0 : db.settings.shippingCost;
-    const total    = subtotal + delivery;
+    const pending = { nameVal, phoneVal, dniVal, addressVal, referenceVal, method };
+
+    // 💳 Tarjeta (Culqi): el pedido se crea SOLO si el cobro es exitoso (ver window.culqi más abajo)
+    if (method === 'culqi') {
+        openCulqiCheckout(pending);
+        return;
+    }
+
+    await finalizeOrder(pending);
+});
+
+// ========== PAGO CON TARJETA (SIMULADO — modo demo, no procesa cobros reales) ==========
+let pendingOrderInfo = null;
+
+function openCulqiCheckout(pending) {
+    const { total } = computeTotals();
+
+    pendingOrderInfo = pending;
+
+    const totalEl = document.getElementById('fakeCardTotal');
+    if (totalEl) totalEl.textContent = `Total a pagar: S/ ${total.toFixed(2)}`;
+
+    // Oculta el modal de "Datos de pago" para que no tape al de tarjeta
+    if (DOM.paymentModal) { DOM.paymentModal.style.display = 'none'; DOM.paymentModal.classList.remove('active'); }
+
+    const modal = document.getElementById('fakeCardModal');
+    if (modal) { modal.style.display = 'flex'; modal.classList.add('active'); modal.hidden = false; }
+}
+
+function closeFakeCardModal() {
+    const modal = document.getElementById('fakeCardModal');
+    if (modal) { modal.style.display = 'none'; modal.classList.remove('active'); modal.hidden = true; }
+}
+
+function cancelFakeCardModal() {
+    closeFakeCardModal();
+    // Vuelve a mostrar "Datos de pago" para que el cliente pueda elegir otro método o corregir algo
+    if (DOM.paymentModal) { DOM.paymentModal.style.display = 'flex'; DOM.paymentModal.classList.add('active'); }
+}
+
+// Formato visual del número de tarjeta (1234 5678 9012 3456)
+document.getElementById('fakeCardNumber')?.addEventListener('input', (e) => {
+    let v = e.target.value.replace(/\D/g, '').slice(0, 16);
+    e.target.value = v.replace(/(\d{4})(?=\d)/g, '$1 ');
+});
+document.getElementById('fakeCardExpiry')?.addEventListener('input', (e) => {
+    let v = e.target.value.replace(/\D/g, '').slice(0, 4);
+    e.target.value = v.length > 2 ? `${v.slice(0,2)}/${v.slice(2)}` : v;
+});
+document.getElementById('fakeCardCvv')?.addEventListener('input', (e) => {
+    e.target.value = e.target.value.replace(/\D/g, '').slice(0, 3);
+});
+
+document.querySelector('.close-fakecard')?.addEventListener('click', cancelFakeCardModal);
+
+document.getElementById('fakeCardPayBtn')?.addEventListener('click', async () => {
+    const numVal    = document.getElementById('fakeCardNumber')?.value.replace(/\s/g, '') || '';
+    const expVal    = document.getElementById('fakeCardExpiry')?.value || '';
+    const cvvVal    = document.getElementById('fakeCardCvv')?.value || '';
+    const cardName  = document.getElementById('fakeCardName')?.value.trim() || '';
+
+    if (numVal.length < 16) { showToast('⚠️ Ingresa un número de tarjeta válido (16 dígitos)', true); return; }
+    if (!/^\d{2}\/\d{2}$/.test(expVal)) { showToast('⚠️ Vencimiento inválido (MM/AA)', true); return; }
+    if (cvvVal.length < 3) { showToast('⚠️ CVV inválido', true); return; }
+    if (!cardName) { showToast('⚠️ Ingresa el nombre en la tarjeta', true); return; }
+
+    const btn = document.getElementById('fakeCardPayBtn');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Procesando pago...'; }
+
+    // Simulación de tiempo de procesamiento (aquí, en una integración real,
+    // se llamaría a la Edge Function que cobra con la llave secreta de Culqi)
+    await new Promise(resolve => setTimeout(resolve, 1500));
+
+    const modal = document.getElementById('fakeCardModal');
+    if (modal) { modal.style.display = 'none'; modal.classList.remove('active'); modal.hidden = true; }
+    if (btn) { btn.disabled = false; btn.textContent = '🔒 Pagar de forma segura'; }
+
+    // Limpiar el formulario simulado
+    ['fakeCardNumber','fakeCardExpiry','fakeCardCvv','fakeCardName'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+
+    showToast('✅ Pago aprobado');
+    if (pendingOrderInfo) await finalizeOrder(pendingOrderInfo);
+});
+
+// ========== CREAR EL PEDIDO (compartido por todos los métodos de pago) ==========
+async function finalizeOrder({ nameVal, phoneVal, dniVal, addressVal, referenceVal, method }) {
+    const { subtotal, discountAmount, delivery, total } = computeTotals();
 
     const btn = document.getElementById('confirmPaymentBtn');
     if (btn) { btn.disabled = true; btn.textContent = '⏳ Procesando...'; }
@@ -500,7 +701,11 @@ document.getElementById('confirmPaymentBtn')?.addEventListener('click', async ()
         voucher:    voucherBase64 || null,
         items:      cart.map(i => ({ id: i.id, name: i.name, quantity: i.quantity, price: i.price })),
         subtotal, shipping: delivery, total,
-        paymentMethod: method, type: 'now'
+        discount: discountAmount,
+        discountCode: appliedDiscount?.code || null,
+        paymentMethod: method, type: 'now',
+        lat: deliveryMarker ? deliveryMarker.getLatLng().lat : null,
+        lng: deliveryMarker ? deliveryMarker.getLatLng().lng : null
     });
 
     if (btn) { btn.disabled = false; btn.textContent = '✅ Confirmar Pedido'; }
@@ -511,6 +716,11 @@ document.getElementById('confirmPaymentBtn')?.addEventListener('click', async ()
             if (p) p.stock -= cartItem.quantity;
         });
         cart = []; saveCart(); updateCartBadge(); renderProducts();
+        appliedDiscount = null;
+        const discountInput = document.getElementById('discountCodeInput');
+        if (discountInput) discountInput.value = '';
+        const discountFeedback = document.getElementById('discountFeedback');
+        if (discountFeedback) discountFeedback.textContent = '';
 
         if (nameInput)    { nameInput.value = '';    nameInput.style.borderColor = ''; }
         if (phoneInput)   { phoneInput.value = '';   phoneInput.style.borderColor = ''; }
@@ -533,7 +743,6 @@ document.getElementById('confirmPaymentBtn')?.addEventListener('click', async ()
 ${itemsText}
 💰 Total: S/ ${Number(newOrder.total).toFixed(2)}
 📍 ${addressVal}${referenceVal ? '\n🗺️ Ref: ' + referenceVal : ''}
-🔑 Código: ${newOrder.order_code || '#' + newOrder.id}
 Quisiera confirmar mi pedido 😊`
         );
 
@@ -541,11 +750,11 @@ Quisiera confirmar mi pedido 😊`
         banner.style.cssText = `position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:#fff;border:2px solid #25d366;border-radius:12px;padding:1rem 1.5rem;box-shadow:0 4px 20px rgba(0,0,0,0.15);z-index:9999;text-align:center;max-width:340px;width:90%;`;
         banner.innerHTML = `
             <p style="margin:0 0 0.5rem;font-weight:600;">🎉 ¡Pedido enviado!</p>
-            <p style="margin:0 0 0.4rem;font-size:0.8rem;color:#555;">Guarda este código para ver el estado de tu pedido:</p>
+            <p style="margin:0 0 0.4rem;font-size:0.8rem;color:#555;">Tu número de pedido:</p>
             <div style="background:#f3f0ff;border:2px dashed #667eea;border-radius:8px;padding:0.5rem 1rem;margin-bottom:0.8rem;">
-                <span style="font-size:1.1rem;font-weight:700;letter-spacing:2px;color:#4c3bb1;">${newOrder.order_code || '#' + newOrder.id}</span>
+                <span style="font-size:1.1rem;font-weight:700;letter-spacing:2px;color:#4c3bb1;">#${newOrder.id}</span>
             </div>
-            <p style="margin:0 0 0.8rem;font-size:0.75rem;color:#888;">📋 Necesitarás tu teléfono + este código para consultar tus pedidos</p>
+            <p style="margin:0 0 0.8rem;font-size:0.75rem;color:#888;">📋 Ingresa tu número de teléfono en "Mis pedidos" para ver el estado</p>
             <div style="display:flex;gap:0.5rem;justify-content:center;">
                 <a href="https://wa.me/${waNumber}?text=${waMsg}" target="_blank"
                     style="background:#25d366;color:#fff;padding:0.5rem 1rem;border-radius:8px;text-decoration:none;font-size:0.9rem;font-weight:600;">
@@ -566,7 +775,7 @@ Quisiera confirmar mi pedido 😊`
     } else {
         showToast('❌ Error al procesar el pedido. Intenta de nuevo.', true);
     }
-});
+}
 
 // ========== TEMA ==========
 const themeToggle = document.getElementById('themeToggle');
@@ -603,6 +812,12 @@ async function init() {
     updateCartBadge();
     renderCategories();
     renderProducts();
+
+    // Ocultar la opción de pago con tarjeta si el admin la desactivó en Configuración
+    const culqiOption = document.querySelector('#paymentMethod option[value="culqi"]');
+    if (culqiOption && db.settings.enableCardPayment === false) {
+        culqiOption.remove();
+    }
 }
 
 init();

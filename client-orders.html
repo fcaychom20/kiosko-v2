@@ -22,7 +22,7 @@
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('/service-worker.js')
+                navigator.serviceWorker.register('./service-worker.js')
                     .then(reg => console.log('✅ Service Worker registrado:', reg.scope))
                     .catch(err => console.log('❌ Error registrando Service Worker:', err));
             });
@@ -43,13 +43,16 @@
     <!-- Navbar -->
     <nav class="navbar" aria-label="Navegación principal">
         <div class="nav-brand">
-            <div class="logo-icon" aria-hidden="true">🛒</div>
+            <div class="logo-icon" aria-hidden="true"><img src="assets/logo-icon.svg" alt=""></div>
             <div class="brand-text">
                 <h1>Kiosco</h1>
                 <p>Mis Pedidos</p>
             </div>
         </div>
         <div class="nav-actions">
+            <button id="installAppBtn" class="install-btn" style="display:none;" aria-label="Instalar aplicación">
+                📲 Instalar App
+            </button>
             <div class="theme-toggle" id="themeToggle" role="button" tabindex="0" aria-label="Cambiar tema oscuro/claro">
                 <span class="theme-icon light" aria-hidden="true">☀️</span>
                 <div class="toggle-switch"></div>
@@ -84,14 +87,6 @@
                 <input type="tel" id="phoneInput" placeholder="Número de teléfono" aria-label="Número de teléfono" autocomplete="tel">
             </div>
 
-            <div class="input-container">
-                <span class="input-icon" aria-hidden="true">🔑</span>
-                <input type="text" id="codeInput" placeholder="Código de pedido (ej: KSC-123456789)" aria-label="Código de pedido" autocomplete="off" style="text-transform:uppercase;letter-spacing:1px;">
-            </div>
-
-            <p style="font-size:0.72rem;margin:-0.5rem 0 0.8rem;opacity:0.65;text-align:center;">
-                El código aparece al confirmar tu pedido
-            </p>
 
             <button id="viewOrdersBtn" class="premium-btn" aria-label="Ver mis pedidos">
                 <span>Ver mis pedidos</span>
@@ -157,6 +152,7 @@
 
     <!-- Scripts -->
     <script type="module" src="js/client-orders.js"></script>
+    <script src="js/pwa.js"></script>
     
     <!-- Script de mejora para slideshow con manejo de errores -->
     <script>

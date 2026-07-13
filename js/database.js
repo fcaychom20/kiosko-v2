@@ -11,19 +11,21 @@ import { supabase } from './supabase.js';
 // CONSTANTES (sin cambios)
 // ============================================================
 export const ORDER_STATUS = {
-    PENDING:   'pending',
-    CONFIRMED: 'confirmed',
-    PREPARING: 'preparing',
-    DELIVERED: 'delivered',
-    CANCELLED: 'cancelled'
+    PENDING:     'pending',
+    CONFIRMED:   'confirmed',
+    PREPARING:   'preparing',
+    ON_THE_WAY:  'on_the_way',
+    DELIVERED:   'delivered',
+    CANCELLED:   'cancelled'
 };
 
 export const STATUS_TEXT = {
-    pending:   '⏳ Pendiente',
-    confirmed: '✅ Confirmado',
-    preparing: '🍳 Preparando',
-    delivered: '🚚 Entregado',
-    cancelled: '❌ Cancelado'
+    pending:    '⏳ Pendiente',
+    confirmed:  '✅ Pago validado',
+    preparing:  '🍳 Preparando',
+    on_the_way: '🚗 En camino',
+    delivered:  '🚚 Entregado',
+    cancelled:  '❌ Cancelado'
 };
 
 // Cache local (evita re-fetches innecesarios en la misma sesión)
@@ -41,7 +43,8 @@ export const db = {
         shippingCost:    3.50,
         freeShippingMin: 20,
         primaryColor:    '#667eea',
-        whatsappNumber:  '51914491874'
+        whatsappNumber:  '51914491874',
+        enableCardPayment: true
     },
     stats: {
         totalSales:     0,
@@ -129,11 +132,11 @@ export function getDashboardStats() {
 // ============================================================
 export async function getProducts() {
     try {
-        db.products = await supabase.get('products', '?order=id.asc');
-        // Limpiar rutas de imágenes locales que ya no existen
-        db.products = db.products.map(p => ({
+        const rows = await supabase.get('products', '?order=id.asc');
+        // La columna real en la DB es image_url; el resto del código usa 'image'
+        db.products = rows.map(p => ({
             ...p,
-            image: (p.image && !p.image.startsWith('assets/')) ? p.image : ''
+            image: (p.image_url && !p.image_url.startsWith('assets/')) ? p.image_url : ''
         }));
         return [...db.products];
     } catch (e) {
@@ -149,13 +152,14 @@ export function getProductById(id) {
 export async function addProduct(product) {
     try {
         const newProduct = await supabase.post('products', {
-            name:     product.name,
-            price:    product.price,
-            stock:    product.stock,
-            category: product.category,
-            image:    product.image || '',
-            sales:    0
+            name:      product.name,
+            price:     product.price,
+            stock:     product.stock,
+            category:  product.category,
+            image_url: product.image || '',
+            sales:     0
         });
+        newProduct.image = newProduct.image_url || '';
         db.products.push(newProduct);
         await addAuditLog('crear_producto', `Creó producto: ${newProduct.name} (S/ ${newProduct.price})`);
         return newProduct;
@@ -167,7 +171,14 @@ export async function addProduct(product) {
 
 export async function updateProduct(id, updatedData) {
     try {
-        const updated = await supabase.patch('products', `?id=eq.${id}`, updatedData);
+        // La columna real en la DB es image_url; el resto del código usa 'image'
+        const payload = { ...updatedData };
+        if ('image' in payload) {
+            payload.image_url = payload.image;
+            delete payload.image;
+        }
+        const updated = await supabase.patch('products', `?id=eq.${id}`, payload);
+        if (updated) updated.image = updated.image_url || '';
         const index = db.products.findIndex(p => p.id === id);
         if (index !== -1) db.products[index] = { ...db.products[index], ...updated };
         await addAuditLog('actualizar_producto', `Actualizó producto ID ${id}`);
@@ -294,7 +305,8 @@ export async function deleteCategory(name) {
 // ============================================================
 export async function getOrders() {
     try {
-        db.orders = await supabase.get('orders', '?order=created_at.desc');
+        const rows = await supabase.get('orders', '?order=created_at.desc');
+        db.orders = rows.map(o => ({ ...o, address: o.delivery_address || '', shipping: o.delivery_cost || 0 }));
         updateStats();
         return [...db.orders];
     } catch (e) {
@@ -309,7 +321,8 @@ export function getOrderById(id) {
 
 export async function getOrdersByStatus(status) {
     try {
-        return await supabase.get('orders', `?status=eq.${status}&order=created_at.desc`);
+        const rows = await supabase.get('orders', `?status=eq.${status}&order=created_at.desc`);
+        return rows.map(o => ({ ...o, address: o.delivery_address || '', shipping: o.delivery_cost || 0 }));
     } catch (e) {
         console.error('getOrdersByStatus:', e);
         return db.orders.filter(o => o.status === status);
@@ -318,41 +331,11 @@ export async function getOrdersByStatus(status) {
 
 export async function getOrdersByPhone(phone) {
     try {
-        return await supabase.get('orders', `?customer_phone=eq.${encodeURIComponent(phone)}&order=created_at.desc`);
+        const rows = await supabase.get('orders', `?customer_phone=eq.${encodeURIComponent(phone)}&order=created_at.desc`);
+        return rows.map(o => ({ ...o, address: o.delivery_address || '', shipping: o.delivery_cost || 0 }));
     } catch (e) {
         console.error('getOrdersByPhone:', e);
         return db.orders.filter(o => o.phone === phone || o.customer_phone === phone);
-    }
-}
-
-// Genera código de pedido tipo KSC-482931 (teléfono + random, imposible de adivinar)
-function generateOrderCode(phone) {
-    const phoneSuffix = String(phone).slice(-3);
-    const random = Math.floor(100000 + Math.random() * 900000);
-    return `KSC-${phoneSuffix}${random}`;
-}
-
-export async function getOrderByCode(code, phone) {
-    try {
-        const rows = await supabase.get('orders',
-            `?order_code=eq.${encodeURIComponent(code)}&customer_phone=eq.${encodeURIComponent(phone)}`
-        );
-        return rows[0] || null;
-    } catch (e) {
-        console.error('getOrderByCode:', e);
-        return null;
-    }
-}
-
-export async function getOrdersByPhoneAndCode(phone, code) {
-    // Verifica que el código pertenezca a este teléfono antes de devolver todos sus pedidos
-    try {
-        const verify = await getOrderByCode(code, phone);
-        if (!verify) return null; // null = código incorrecto
-        return await getOrdersByPhone(phone);
-    } catch (e) {
-        console.error('getOrdersByPhoneAndCode:', e);
-        return null;
     }
 }
 
@@ -368,22 +351,27 @@ export async function addOrder(orderData) {
         }
 
         const newOrder = await supabase.post('orders', {
-            customer_phone:  orderData.phone,
-            customer_name:   orderData.name,
-            address:         orderData.address || '',
-            customer_dni:    orderData.dni     || '',
-            reference:       orderData.reference || '',
-            voucher:         orderData.voucher   || null,
-            items:           orderData.items,
-            subtotal:        orderData.subtotal || 0,
-            shipping:        orderData.shipping || 0,
-            total:           orderData.total,
-            status:          ORDER_STATUS.PENDING,
-            payment_method:  orderData.paymentMethod || '',
-            type:            orderData.type || 'now',
-            notes:           orderData.notes || '',
-            order_code:      generateOrderCode(orderData.phone)
+            customer_phone:   orderData.phone,
+            customer_name:    orderData.name,
+            delivery_address: orderData.address || '',
+            customer_dni:     orderData.dni     || '',
+            reference:        orderData.reference || '',
+            voucher:          orderData.voucher   || null,
+            items:            orderData.items,
+            subtotal:         orderData.subtotal || 0,
+            delivery_cost:    orderData.shipping || 0,
+            discount:         orderData.discount || 0,
+            total:            orderData.total,
+            status:           ORDER_STATUS.PENDING,
+            payment_method:   orderData.paymentMethod || '',
+            type:             orderData.type || 'now',
+            notes:            orderData.discountCode ? `Código aplicado: ${orderData.discountCode}` : (orderData.notes || ''),
+            delivery_lat:     orderData.lat != null ? orderData.lat : null,
+            delivery_lng:     orderData.lng != null ? orderData.lng : null
         });
+        // La DB usa delivery_address/delivery_cost; el resto del código usa address/shipping
+        newOrder.address  = newOrder.delivery_address || '';
+        newOrder.shipping = newOrder.delivery_cost || 0;
 
         // Actualizar stock
         for (const item of orderData.items) {
@@ -580,6 +568,152 @@ export function getTotalRevenue() {
 }
 
 // ============================================================
+// DASHBOARD Y REPORTES — MÉTRICAS AVANZADAS
+// ============================================================
+
+// Cuántos pedidos hay en cada estado (para el gráfico de dona)
+export async function getOrdersStatusBreakdown() {
+    const empty = { pending: 0, confirmed: 0, preparing: 0, on_the_way: 0, delivered: 0, cancelled: 0 };
+    try {
+        const orders = await supabase.get('orders', '?select=status');
+        const counts = { ...empty };
+        orders.forEach(o => { if (counts[o.status] !== undefined) counts[o.status]++; });
+        return counts;
+    } catch (e) {
+        console.error('getOrdersStatusBreakdown:', e);
+        return empty;
+    }
+}
+
+// Ingresos por categoría de producto (solo pedidos entregados)
+export async function getSalesByCategory() {
+    try {
+        const [orders, products] = await Promise.all([
+            supabase.get('orders', '?status=eq.delivered&select=items'),
+            supabase.get('products', '?select=id,category')
+        ]);
+        const catById = {};
+        products.forEach(p => { catById[p.id] = p.category || 'Sin categoría'; });
+
+        const totals = {};
+        orders.forEach(o => {
+            (o.items || []).forEach(item => {
+                const cat = catById[item.id] || 'Sin categoría';
+                totals[cat] = (totals[cat] || 0) + Number(item.price) * Number(item.quantity);
+            });
+        });
+        return Object.entries(totals)
+            .map(([category, total]) => ({ category, total }))
+            .sort((a, b) => b.total - a.total);
+    } catch (e) {
+        console.error('getSalesByCategory:', e);
+        return [];
+    }
+}
+
+// Ingresos y cantidad de pedidos por método de pago (solo entregados)
+export async function getSalesByPaymentMethod() {
+    try {
+        const orders = await supabase.get('orders', '?status=eq.delivered&select=payment_method,total');
+        const totals = {};
+        orders.forEach(o => {
+            const method = o.payment_method || 'No especificado';
+            if (!totals[method]) totals[method] = { total: 0, count: 0 };
+            totals[method].total += Number(o.total);
+            totals[method].count += 1;
+        });
+        return Object.entries(totals)
+            .map(([method, d]) => ({ method, total: d.total, count: d.count }))
+            .sort((a, b) => b.total - a.total);
+    } catch (e) {
+        console.error('getSalesByPaymentMethod:', e);
+        return [];
+    }
+}
+
+// Ticket promedio (promedio del total de pedidos entregados)
+export async function getAverageTicket() {
+    try {
+        const orders = await supabase.get('orders', '?status=eq.delivered&select=total');
+        if (orders.length === 0) return 0;
+        return orders.reduce((s, o) => s + Number(o.total), 0) / orders.length;
+    } catch (e) {
+        console.error('getAverageTicket:', e);
+        return 0;
+    }
+}
+
+// Top clientes por monto total gastado
+export async function getTopCustomers(limit = 5) {
+    try {
+        return await supabase.get('customers', `?order=total_spent.desc&limit=${limit}`);
+    } catch (e) {
+        console.error('getTopCustomers:', e);
+        return [];
+    }
+}
+
+// Comparación de ingresos: hoy vs ayer (para las tarjetas KPI)
+export async function getRevenueComparison() {
+    try {
+        const today     = new Date().toISOString().split('T')[0];
+        const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
+        const orders = await supabase.get('orders',
+            `?status=eq.delivered&created_at=gte.${yesterday}&select=total,created_at`
+        );
+        let todayTotal = 0, yesterdayTotal = 0;
+        orders.forEach(o => {
+            const d = o.created_at.split('T')[0];
+            if (d === today) todayTotal += Number(o.total);
+            else if (d === yesterday) yesterdayTotal += Number(o.total);
+        });
+        const changePct = yesterdayTotal > 0
+            ? ((todayTotal - yesterdayTotal) / yesterdayTotal) * 100
+            : (todayTotal > 0 ? 100 : 0);
+        return { today: todayTotal, yesterday: yesterdayTotal, changePct };
+    } catch (e) {
+        console.error('getRevenueComparison:', e);
+        return { today: 0, yesterday: 0, changePct: 0 };
+    }
+}
+
+// Pedidos entregados dentro de un rango de fechas (para reportes personalizados)
+export async function getSalesInRange(startDate, endDate) {
+    try {
+        const end = new Date(endDate);
+        end.setDate(end.getDate() + 1); // inclusivo: hasta el final del día seleccionado
+        const endStr = end.toISOString().split('T')[0];
+        return await supabase.get('orders',
+            `?status=eq.delivered&created_at=gte.${startDate}&created_at=lt.${endStr}&order=created_at.asc`
+        );
+    } catch (e) {
+        console.error('getSalesInRange:', e);
+        return [];
+    }
+}
+
+// Ventas por producto dentro de un rango de fechas
+export async function getSalesByProductInRange(startDate, endDate) {
+    try {
+        const orders = await getSalesInRange(startDate, endDate);
+        const totals = {};
+        orders.forEach(o => {
+            (o.items || []).forEach(item => {
+                if (!totals[item.name]) totals[item.name] = { quantity: 0, revenue: 0 };
+                totals[item.name].quantity += Number(item.quantity);
+                totals[item.name].revenue  += Number(item.price) * Number(item.quantity);
+            });
+        });
+        return Object.entries(totals)
+            .map(([name, d]) => ({ name, quantity: d.quantity, revenue: d.revenue }))
+            .sort((a, b) => b.revenue - a.revenue);
+    } catch (e) {
+        console.error('getSalesByProductInRange:', e);
+        return [];
+    }
+}
+
+// ============================================================
 // CONFIGURACIÓN
 // ============================================================
 export async function getSettings() {
@@ -595,7 +729,8 @@ export async function getSettings() {
                 shippingCost:    Number(s.shipping_cost),
                 freeShippingMin: Number(s.free_shipping_min),
                 primaryColor:    s.primary_color,
-                whatsappNumber:  s.whatsapp_number
+                whatsappNumber:  s.whatsapp_number,
+                enableCardPayment: s.enable_card_payment !== false
             };
         }
         return { ...db.settings };
@@ -615,7 +750,8 @@ export async function updateSettings(settings) {
             shipping_cost:     settings.shippingCost,
             free_shipping_min: settings.freeShippingMin,
             primary_color:     settings.primaryColor,
-            whatsapp_number:   settings.whatsappNumber
+            whatsapp_number:   settings.whatsappNumber,
+            enable_card_payment: settings.enableCardPayment
         };
         // Quitar undefined
         Object.keys(mapped).forEach(k => mapped[k] === undefined && delete mapped[k]);

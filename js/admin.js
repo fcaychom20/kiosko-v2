@@ -7,12 +7,18 @@ import {
     getDailySales, getMonthlySales, getTopSellingProducts,
     getSettings, updateSettings,
     getAuditLogs, clearAuditLogs, addAuditLog,
-    getStats, getLowStockProducts
+    getStats, getLowStockProducts,
+    getOrdersStatusBreakdown, getSalesByCategory, getSalesByPaymentMethod,
+    getAverageTicket, getTopCustomers, getRevenueComparison,
+    getSalesInRange, getSalesByProductInRange
 } from './database.js';
 
 // ========== VARIABLES GLOBALES ==========
 let weeklySalesChart = null;
 let topProductsChart = null;
+let orderStatusChart = null;
+let salesByCategoryChart = null;
+let paymentMethodChart = null;
 let currentProductId = null;
 let currentOrderId = null;
 let currentDeleteCallback = null;
@@ -216,6 +222,30 @@ async function updateStats() {
             pendingBadge.textContent = stats.pendingOrders > 0 ? stats.pendingOrders : '';
             pendingBadge.style.display = stats.pendingOrders > 0 ? 'inline-flex' : 'none';
         }
+
+        // ✅ NUEVO: KPIs del dashboard (ingresos hoy vs ayer, ticket promedio, activos, stock bajo)
+        const kpiTodayEl = document.getElementById('kpiTodayRevenue');
+        if (kpiTodayEl) {
+            const [comparison, avgTicket] = await Promise.all([getRevenueComparison(), getAverageTicket()]);
+            kpiTodayEl.textContent = `S/ ${comparison.today.toFixed(2)}`;
+            const changeEl = document.getElementById('kpiRevenueChange');
+            if (changeEl) {
+                const pct = comparison.changePct;
+                const arrow = pct > 0 ? '▲' : (pct < 0 ? '▼' : '—');
+                changeEl.textContent = `${arrow} ${Math.abs(pct).toFixed(0)}% vs ayer`;
+                changeEl.className = 'kpi-change ' + (pct > 0 ? 'kpi-up' : (pct < 0 ? 'kpi-down' : ''));
+            }
+            const avgTicketEl = document.getElementById('kpiAvgTicket');
+            if (avgTicketEl) avgTicketEl.textContent = `S/ ${avgTicket.toFixed(2)}`;
+
+            const allOrders = await getOrders();
+            const activeCount = allOrders.filter(o => o.status !== 'delivered' && o.status !== 'cancelled').length;
+            const activeEl = document.getElementById('kpiActiveOrders');
+            if (activeEl) activeEl.textContent = activeCount;
+
+            const lowStockEl = document.getElementById('kpiLowStock');
+            if (lowStockEl) lowStockEl.textContent = lowStock.length;
+        }
         
         if (lowStock.length > 0) {
             const lowStockNames = lowStock.map(p => p.name).join(', ');
@@ -313,7 +343,14 @@ document.querySelectorAll('.menu-item').forEach(btn => {
 // ========== CHARTS ==========
 async function updateCharts() {
     try {
-        const dailySales = await getDailySales(7);
+        const period = parseInt(document.getElementById('salesChartPeriod')?.value || '7', 10);
+        const [dailySales, statusBreakdown, salesByCategory, salesByPayment, topCustomers] = await Promise.all([
+            getDailySales(period),
+            getOrdersStatusBreakdown(),
+            getSalesByCategory(),
+            getSalesByPaymentMethod(),
+            getTopCustomers(5)
+        ]);
         const topProducts = getTopSellingProducts(5);
         
         const ctx1 = document.getElementById('weeklySalesChart')?.getContext('2d');
@@ -353,10 +390,73 @@ async function updateCharts() {
                 options: { responsive: true, maintainAspectRatio: true }
             });
         }
+
+        // ✅ NUEVO: pedidos por estado (dona)
+        const ctx3 = document.getElementById('orderStatusChart')?.getContext('2d');
+        if (ctx3) {
+            if (orderStatusChart) orderStatusChart.destroy();
+            const statusLabels = { pending: 'Pendiente', confirmed: 'Pago validado', preparing: 'Preparando', on_the_way: 'En camino', delivered: 'Entregado', cancelled: 'Cancelado' };
+            const statusColors = { pending: '#f39c12', confirmed: '#3498db', preparing: '#9b59b6', on_the_way: '#e67e22', delivered: '#27ae60', cancelled: '#e74c3c' };
+            const entries = Object.entries(statusBreakdown).filter(([, v]) => v > 0);
+            orderStatusChart = new Chart(ctx3, {
+                type: 'doughnut',
+                data: {
+                    labels: entries.map(([k]) => statusLabels[k] || k),
+                    datasets: [{ data: entries.map(([, v]) => v), backgroundColor: entries.map(([k]) => statusColors[k] || '#ccc') }]
+                },
+                options: { responsive: true, maintainAspectRatio: true }
+            });
+        }
+
+        // ✅ NUEVO: ventas por categoría (dona)
+        const ctx4 = document.getElementById('salesByCategoryChart')?.getContext('2d');
+        if (ctx4) {
+            if (salesByCategoryChart) salesByCategoryChart.destroy();
+            const palette = ['#667eea', '#764ba2', '#f39c12', '#27ae60', '#e74c3c', '#3498db', '#e67e22', '#9b59b6'];
+            salesByCategoryChart = new Chart(ctx4, {
+                type: 'doughnut',
+                data: {
+                    labels: salesByCategory.map(c => c.category),
+                    datasets: [{ data: salesByCategory.map(c => Number(c.total.toFixed(2))), backgroundColor: salesByCategory.map((_, i) => palette[i % palette.length]) }]
+                },
+                options: { responsive: true, maintainAspectRatio: true }
+            });
+        }
+
+        // ✅ NUEVO: métodos de pago (dona)
+        const ctx5 = document.getElementById('paymentMethodChart')?.getContext('2d');
+        if (ctx5) {
+            if (paymentMethodChart) paymentMethodChart.destroy();
+            const methodLabels = { yape: '📱 Yape', plin: '📱 Plin', efectivo: '💵 Efectivo' };
+            const methodColors = { yape: '#8e44ad', plin: '#00b4d8', efectivo: '#27ae60' };
+            paymentMethodChart = new Chart(ctx5, {
+                type: 'doughnut',
+                data: {
+                    labels: salesByPayment.map(p => methodLabels[p.method] || p.method),
+                    datasets: [{ data: salesByPayment.map(p => Number(p.total.toFixed(2))), backgroundColor: salesByPayment.map(p => methodColors[p.method] || '#ccc') }]
+                },
+                options: { responsive: true, maintainAspectRatio: true }
+            });
+        }
+
+        // ✅ NUEVO: lista de top clientes
+        const topCustomersEl = document.getElementById('topCustomersList');
+        if (topCustomersEl) {
+            topCustomersEl.innerHTML = topCustomers.length
+                ? topCustomers.map((c, i) => `
+                    <div class="top-customer-row">
+                        <span class="top-customer-rank">#${i + 1}</span>
+                        <span class="top-customer-name">${escapeHtml(c.name || c.phone)}</span>
+                        <span class="top-customer-amount">S/ ${Number(c.total_spent || 0).toFixed(2)}</span>
+                    </div>`).join('')
+                : '<p style="text-align:center;color:#888;padding:1rem;">Aún no hay clientes con compras</p>';
+        }
     } catch (error) {
         console.error('Error actualizando gráficos:', error);
     }
 }
+
+document.getElementById('salesChartPeriod')?.addEventListener('change', updateCharts);
 
 // ========== CRUD PRODUCTOS ==========
 async function renderProducts() {
@@ -382,7 +482,7 @@ async function renderProducts() {
         tbody.innerHTML = products.map(p => `
             <tr data-id="${p.id}">
                 <td>${p.id}</td>
-                <td class="product-image-cell">${p.image ? `<img src="${p.image}" alt="${p.name}" loading="lazy">` : '📦'}</td>
+                <td class="product-image-cell">${p.image ? `<img src="${p.image}" alt="${p.name}" loading="lazy" onerror="this.outerHTML='📦'">` : '📦'}</td>
                 <td>${escapeHtml(p.name)}</td>
                 <td>S/ ${p.price.toFixed(2)}</td>
                 <td class="${p.stock < 5 ? 'low-stock' : ''}">${p.stock} ${p.stock <= 5 && p.stock > 0 ? '⚠️' : ''}</td>
@@ -681,11 +781,12 @@ document.getElementById('categoryForm')?.addEventListener('submit', async (e) =>
 // ========== CRUD PEDIDOS ==========
 function getStatusText(status) {
     const map = {
-        pending:   '⏳ Pendiente',
-        confirmed: '✅ Confirmado',
-        preparing: '🍳 Preparando',
-        delivered: '🚚 Entregado',
-        cancelled: '❌ Cancelado'
+        pending:    '⏳ Pendiente',
+        confirmed:  '✅ Pago validado',
+        preparing:  '🍳 Preparando',
+        on_the_way: '🚗 En camino',
+        delivered:  '🚚 Entregado',
+        cancelled:  '❌ Cancelado'
     };
     return map[status] || status;
 }
@@ -693,11 +794,12 @@ function getStatusText(status) {
 // ✅ NUEVO: color de borde izquierdo por estado
 function getStatusBorderColor(status) {
     const colors = {
-        pending:   '#f39c12',
-        confirmed: '#3498db',
-        preparing: '#9b59b6',
-        delivered: '#27ae60',
-        cancelled: '#e74c3c'
+        pending:    '#f39c12',
+        confirmed:  '#3498db',
+        preparing:  '#9b59b6',
+        on_the_way: '#e67e22',
+        delivered:  '#27ae60',
+        cancelled:  '#e74c3c'
     };
     return colors[status] || '#ccc';
 }
@@ -723,8 +825,8 @@ ${items}
 
 // ✅ NUEVO: ordenar pedidos por prioridad de estado
 function sortOrdersByPriority(orders) {
-    const priority = { pending: 0, confirmed: 1, preparing: 2, delivered: 3, cancelled: 4 };
-    return [...orders].sort((a, b) => (priority[a.status] ?? 5) - (priority[b.status] ?? 5));
+    const priority = { pending: 0, confirmed: 1, preparing: 2, on_the_way: 3, delivered: 4, cancelled: 5 };
+    return [...orders].sort((a, b) => (priority[a.status] ?? 6) - (priority[b.status] ?? 6));
 }
 
 async function renderOrders() {
@@ -733,8 +835,12 @@ async function renderOrders() {
     
     try {
         let orders = await getOrders();
-        const statusFilter = document.getElementById('orderStatusFilter')?.value || 'all';
-        if (statusFilter !== 'all') {
+        const statusFilter = document.getElementById('orderStatusFilter')?.value || 'active';
+        if (statusFilter === 'active') {
+            // Por defecto: solo pedidos activos, sin Entregados ni Cancelados
+            orders = orders.filter(o => o.status !== 'delivered' && o.status !== 'cancelled');
+            orders = sortOrdersByPriority(orders);
+        } else if (statusFilter !== 'all') {
             orders = orders.filter(o => o.status === statusFilter);
         } else {
             // ✅ FIX: pendientes primero cuando se muestran todos
@@ -766,7 +872,9 @@ async function renderOrders() {
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.3rem 1rem; font-size:0.9rem;">
                     <div><strong>Cliente:</strong> ${escapeHtml(getOrderName(order))}</div>
                     <div><strong>Teléfono:</strong> ${getOrderPhone(order)}</div>
-                    <div style="grid-column:1/-1;"><strong>Dirección:</strong> ${escapeHtml(order.address || '—')}</div>
+                    <div style="grid-column:1/-1;"><strong>Dirección:</strong> ${escapeHtml(order.address || '—')}
+                        ${order.delivery_lat && order.delivery_lng ? ` · <a href="https://www.google.com/maps?q=${order.delivery_lat},${order.delivery_lng}" target="_blank" rel="noopener" onclick="event.stopPropagation();" style="color:#4F46E5;font-weight:600;">📍 Ver ubicación en el mapa</a>` : ''}
+                    </div>
                     <div style="grid-column:1/-1;"><strong>Productos:</strong> ${(order.items || []).map(i => `${escapeHtml(i.name)} x${i.quantity}`).join(', ')}</div>
                     <div><strong>Total:</strong> <span style="color:#27ae60; font-weight:700;">S/ ${Number(order.total).toFixed(2)}</span></div>
                     <div><strong>Fecha:</strong> ${formatDate(order)}</div>
@@ -924,11 +1032,12 @@ document.getElementById('updateOrderBtn')?.addEventListener('click', async () =>
             const customerPhone = (order?.customer_phone || order?.phone || '').replace(/\D/g, '');
             if (customerPhone) {
                 const statusEmojis = {
-                    confirmed: '✅ Confirmado',
-                    preparing: '🍳 Preparando',
-                    delivered: '🚚 Entregado',
-                    cancelled: '❌ Cancelado',
-                    pending:   '⏳ Pendiente'
+                    confirmed:  '✅ Pago validado',
+                    preparing:  '🍳 Preparando',
+                    on_the_way: '🚗 En camino',
+                    delivered:  '🚚 Entregado',
+                    cancelled:  '❌ Cancelado',
+                    pending:    '⏳ Pendiente'
                 };
                 const statusLabel = statusEmojis[newStatus] || newStatus;
                 const itemsText = (order?.items || []).map(i => `• ${i.name} x${i.quantity}`).join('\n');
@@ -1092,6 +1201,39 @@ async function exportReportToExcel(type) {
         ws['!cols'] = [{ wch: 28 }, { wch: 16 }, { wch: 18 }, { wch: 16 }];
         XLSX.utils.book_append_sheet(wb, ws, 'Top Productos');
     }
+    if (type === 'category' || type === 'all') {
+        const byCategory = await getSalesByCategory();
+        const data = [['Categoría', 'Ingresos (S/)'], ...byCategory.map(c => [c.category, Number(c.total.toFixed(2))])];
+        const ws = XLSX.utils.aoa_to_sheet(data);
+        ws['!cols'] = [{ wch: 20 }, { wch: 16 }];
+        XLSX.utils.book_append_sheet(wb, ws, 'Ventas por Categoría');
+    }
+    if (type === 'payment' || type === 'all') {
+        const byPayment = await getSalesByPaymentMethod();
+        const data = [['Método', 'N° Pedidos', 'Ingresos (S/)'], ...byPayment.map(p => [p.method, p.count, Number(p.total.toFixed(2))])];
+        const ws = XLSX.utils.aoa_to_sheet(data);
+        ws['!cols'] = [{ wch: 16 }, { wch: 14 }, { wch: 16 }];
+        XLSX.utils.book_append_sheet(wb, ws, 'Métodos de Pago');
+    }
+    if (type === 'customers' || type === 'all') {
+        const topCust = await getTopCustomers(50);
+        const data = [['Cliente', 'Teléfono', 'Total Gastado (S/)'],
+            ...topCust.map(c => [c.name || '—', c.phone, Number(Number(c.total_spent || 0).toFixed(2))])];
+        const ws = XLSX.utils.aoa_to_sheet(data);
+        ws['!cols'] = [{ wch: 24 }, { wch: 14 }, { wch: 18 }];
+        XLSX.utils.book_append_sheet(wb, ws, 'Top Clientes');
+    }
+    if (type === 'range') {
+        const start = document.getElementById('reportStartDate')?.value;
+        const end = document.getElementById('reportEndDate')?.value;
+        if (start && end) {
+            const byProduct = await getSalesByProductInRange(start, end);
+            const data = [['Producto', 'Unidades', 'Ingresos (S/)'], ...byProduct.map(p => [p.name, p.quantity, Number(p.revenue.toFixed(2))])];
+            const ws = XLSX.utils.aoa_to_sheet(data);
+            ws['!cols'] = [{ wch: 28 }, { wch: 14 }, { wch: 16 }];
+            XLSX.utils.book_append_sheet(wb, ws, `Ventas ${start} a ${end}`);
+        }
+    }
     if (type === 'all') {
         const orders = await getOrders();
         const data = [['ID', 'Cliente', 'Teléfono', 'Dirección', 'Total (S/)', 'Estado', 'Fecha'],
@@ -1106,6 +1248,12 @@ async function exportReportToExcel(type) {
     showToast(`✅ Excel "${filename}" descargado`);
 }
 
+
+// Mostrar/ocultar el selector de rango de fechas según el tipo de reporte
+document.getElementById('reportType')?.addEventListener('change', (e) => {
+    const rangeEl = document.getElementById('reportDateRange');
+    if (rangeEl) rangeEl.style.display = e.target.value === 'range' ? 'flex' : 'none';
+});
 
 document.getElementById('generateReportBtn')?.addEventListener('click', async () => {
     try {
@@ -1140,6 +1288,52 @@ document.getElementById('generateReportBtn')?.addEventListener('click', async ()
                     <thead><tr><th>Producto</th><th>Categoría</th><th>Unidades Vendidas</th><th>Ingresos</th></tr></thead>
                     <tbody>${top.map(p => `<tr><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.category)}</td><td>${p.sales || 0}</td><td>S/ ${((p.sales || 0) * p.price).toFixed(2)}</td></tr>`).join('')}</tbody>
                 </table>
+            `;
+        } else if (type === 'category') {
+            const byCategory = await getSalesByCategory();
+            const total = byCategory.reduce((s, c) => s + c.total, 0);
+            container.innerHTML = `
+                <table class="report-table">
+                    <thead><tr><th>Categoría</th><th>Ingresos</th><th>% del total</th></tr></thead>
+                    <tbody>${byCategory.map(c => `<tr><td>${escapeHtml(c.category)}</td><td>S/ ${c.total.toFixed(2)}</td><td>${total > 0 ? ((c.total / total) * 100).toFixed(1) : 0}%</td></tr>`).join('')}</tbody>
+                </table>
+                <p style="margin-top: 1rem; font-weight: bold;">Total: S/ ${total.toFixed(2)}</p>
+            `;
+        } else if (type === 'payment') {
+            const byPayment = await getSalesByPaymentMethod();
+            const methodLabels = { yape: '📱 Yape', plin: '📱 Plin', efectivo: '💵 Efectivo' };
+            const total = byPayment.reduce((s, p) => s + p.total, 0);
+            container.innerHTML = `
+                <table class="report-table">
+                    <thead><tr><th>Método</th><th>N° Pedidos</th><th>Ingresos</th></tr></thead>
+                    <tbody>${byPayment.map(p => `<tr><td>${methodLabels[p.method] || escapeHtml(p.method)}</td><td>${p.count}</td><td>S/ ${p.total.toFixed(2)}</td></tr>`).join('')}</tbody>
+                </table>
+                <p style="margin-top: 1rem; font-weight: bold;">Total: S/ ${total.toFixed(2)}</p>
+            `;
+        } else if (type === 'customers') {
+            const top = await getTopCustomers(15);
+            container.innerHTML = `
+                <table class="report-table">
+                    <thead><tr><th>Cliente</th><th>Teléfono</th><th>Total Gastado</th></tr></thead>
+                    <tbody>${top.map(c => `<tr><td>${escapeHtml(c.name || '—')}</td><td>${escapeHtml(c.phone)}</td><td>S/ ${Number(c.total_spent || 0).toFixed(2)}</td></tr>`).join('')}</tbody>
+                </table>
+            `;
+        } else if (type === 'range') {
+            const start = document.getElementById('reportStartDate')?.value;
+            const end = document.getElementById('reportEndDate')?.value;
+            if (!start || !end) {
+                showToast('⚠️ Selecciona fecha de inicio y fin', true);
+                return;
+            }
+            const byProduct = await getSalesByProductInRange(start, end);
+            const total = byProduct.reduce((s, p) => s + p.revenue, 0);
+            container.innerHTML = `
+                <p style="margin-bottom:0.8rem;color:#666;">Del ${start} al ${end}</p>
+                <table class="report-table">
+                    <thead><tr><th>Producto</th><th>Unidades</th><th>Ingresos</th></tr></thead>
+                    <tbody>${byProduct.length ? byProduct.map(p => `<tr><td>${escapeHtml(p.name)}</td><td>${p.quantity}</td><td>S/ ${p.revenue.toFixed(2)}</td></tr>`).join('') : '<tr><td colspan="3" style="text-align:center;">Sin ventas en ese rango</td></tr>'}</tbody>
+                </table>
+                <p style="margin-top: 1rem; font-weight: bold;">Total: S/ ${total.toFixed(2)}</p>
             `;
         }
         // Botón exportar Excel debajo del reporte
@@ -1233,6 +1427,7 @@ async function loadSettings() {
         document.getElementById('taxRate').value = settings.taxRate;
         document.getElementById('shippingCost').value = settings.shippingCost;
         document.getElementById('freeShippingMin').value = settings.freeShippingMin;
+        document.getElementById('enableCardPayment').checked = settings.enableCardPayment !== false;
         document.getElementById('storeNameDisplay').textContent = settings.storeName;
     } catch (error) {
         console.error('Error cargando configuración:', error);
@@ -1248,7 +1443,8 @@ document.getElementById('saveSettingsBtn')?.addEventListener('click', async () =
             currency: document.getElementById('currency').value,
             taxRate: parseFloat(document.getElementById('taxRate').value),
             shippingCost: parseFloat(document.getElementById('shippingCost').value),
-            freeShippingMin: parseFloat(document.getElementById('freeShippingMin').value)
+            freeShippingMin: parseFloat(document.getElementById('freeShippingMin').value),
+            enableCardPayment: document.getElementById('enableCardPayment').checked
         });
         document.getElementById('storeNameDisplay').textContent = document.getElementById('storeName').value;
         showToast('✅ Configuración guardada');
@@ -1267,7 +1463,8 @@ document.getElementById('resetSettingsBtn')?.addEventListener('click', () => {
                 currency: 'S/',
                 taxRate: 18,
                 shippingCost: 3.50,
-                freeShippingMin: 20
+                freeShippingMin: 20,
+                enableCardPayment: true
             });
             await loadSettings();
             showToast('✅ Configuración restablecida');

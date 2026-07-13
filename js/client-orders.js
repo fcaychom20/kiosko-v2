@@ -1,5 +1,5 @@
 // ========== IMPORTS SUPABASE ==========
-import { getOrdersByPhoneAndCode } from './database.js';
+import { getOrdersByPhone } from './database.js';
 
 // ========== VARIABLES ==========
 let isLoading = false;
@@ -47,10 +47,10 @@ function showToast(message, isError = false) {
 
 // ========== ESTADO DE PEDIDOS ==========
 function getStatusText(status) {
-    return { pending: '⏳ Pendiente', confirmed: '✅ Confirmado', preparing: '🍳 Preparando', delivered: '🚚 Entregado', cancelled: '❌ Cancelado' }[status] || status;
+    return { pending: '⏳ Pendiente', confirmed: '✅ Pago validado', preparing: '🍳 Preparando', on_the_way: '🚗 En camino', delivered: '🚚 Entregado', cancelled: '❌ Cancelado' }[status] || status;
 }
 function getStatusIcon(status) {
-    return { pending: '⏳', confirmed: '✅', preparing: '🍳', delivered: '🚚', cancelled: '❌' }[status] || '📦';
+    return { pending: '⏳', confirmed: '✅', preparing: '🍳', on_the_way: '🚗', delivered: '🚚', cancelled: '❌' }[status] || '📦';
 }
 
 function showSkeletons() {
@@ -78,7 +78,7 @@ function animateNumber(element, start, end, isCurrency = false) {
 }
 
 // ========== RENDER PEDIDOS ==========
-async function renderOrders(phone, code) {
+async function renderOrders(phone) {
     const ordersList  = document.getElementById('ordersList');
     const emptyState  = document.getElementById('emptyOrders');
     const errorState  = document.getElementById('errorOrders');
@@ -88,14 +88,7 @@ async function renderOrders(phone, code) {
     if (errorState) errorState.style.display = 'none';
 
     try {
-        const orders = await getOrdersByPhoneAndCode(phone, code);
-
-        // null significa código incorrecto (no solo vacío)
-        if (orders === null) {
-            showToast('❌ Código incorrecto. Revisa el código que recibiste al pedir.', true);
-            handleLogout();
-            return;
-        }
+        const orders = await getOrdersByPhone(phone);
 
         animateNumber(document.getElementById('totalOrders'), 0, orders.length);
         animateNumber(document.getElementById('totalSpent'), 0, orders.reduce((s, o) => s + Number(o.total), 0), true);
@@ -128,18 +121,15 @@ async function renderOrders(phone, code) {
 
 // ========== EVENTOS ==========
 const phoneInput   = document.getElementById('phoneInput');
-const codeInput    = document.getElementById('codeInput');
 const loginCard    = document.getElementById('loginCard');
 const ordersResult = document.getElementById('ordersResult');
 
 async function handleViewOrders() {
-    if (!phoneInput || !codeInput) return;
+    if (!phoneInput) return;
     const phone = phoneInput.value.trim();
-    const code  = codeInput.value.trim().toUpperCase();
 
     if (!phone) { showToast('📱 Ingresa tu número de teléfono', true); return; }
     if (!/^\d{9,}$/.test(phone)) { showToast('⚠️ Número inválido (9 dígitos mínimo)', true); return; }
-    if (!code) { showToast('🔑 Ingresa el código de tu pedido (ej: KSC-123456789)', true); return; }
 
     showSkeletons();
 
@@ -152,7 +142,7 @@ async function handleViewOrders() {
         }, 300);
     }
 
-    await renderOrders(phone, code);
+    await renderOrders(phone);
 }
 
 function handleLogout() {
@@ -163,7 +153,6 @@ function handleLogout() {
             loginCard.style.display    = 'block';
             loginCard.style.animation  = 'fadeIn 0.5s ease';
             if (phoneInput) phoneInput.value = '';
-            if (codeInput)  codeInput.value  = '';
         }, 300);
     }
 }
@@ -172,12 +161,10 @@ document.getElementById('viewOrdersBtn')?.addEventListener('click', handleViewOr
 document.getElementById('logoutBtn')?.addEventListener('click', handleLogout);
 document.getElementById('retryBtn')?.addEventListener('click', () => {
     const phone = phoneInput?.value.trim();
-    const code  = codeInput?.value.trim().toUpperCase();
-    if (phone && code) { showSkeletons(); renderOrders(phone, code); }
+    if (phone) { showSkeletons(); renderOrders(phone); }
     else handleLogout();
 });
-phoneInput?.addEventListener('keypress', (e) => { if (e.key === 'Enter') codeInput?.focus(); });
-codeInput?.addEventListener('keypress',  (e) => { if (e.key === 'Enter') handleViewOrders(); });
+phoneInput?.addEventListener('keypress', (e) => { if (e.key === 'Enter') handleViewOrders(); });
 
 // ========== TEMA ==========
 const themeToggle = document.getElementById('themeToggle');
